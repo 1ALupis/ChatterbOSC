@@ -1,41 +1,63 @@
 ﻿using System;
 using System.Linq;
+using ChatterbOSC;
 
-// Initialized Strings
-// These values are all const since they're not being changed by the program itself
 const string name = "ChatterbOSC";
-const string version = "0.1.0";
+const string version = "0.2.0";
 const string author = "1ALupis";
 
-// Controller Variables
-// Default values can be const since they're not supposed to be changed by the program itself
-float growthAmount = 0.1f;
-const bool wingsDefault = false;
-bool wingsEnabled = wingsDefault;
+SliderParameter chestSize = new("ChestSize", 0.75f, 0.1f, 0f, 1f, ParameterFormat.Percentage);
+SliderParameter tailLength = new("TailLength", 0.3f, 0.2f, 0f, 1f, ParameterFormat.Percentage);
+SliderParameter earSize = new("EarSize", 0.5f, 0.05f, 0f, 1f, ParameterFormat.Percentage);
+SliderParameter wingSize = new("WingSize", 0.4f, 0.15f, 0f, 1f, ParameterFormat.Percentage);
+SliderParameter muscleMass = new("MuscleMass", 0.5f, 0.1f, 0f, 1f, ParameterFormat.Percentage);
+SliderParameter avatarHeight = new("AvatarHeight", 1.8f, 0.1f, 0.2f, 5.0f, ParameterFormat.Meters);
+SliderParameter testNumber = new("Coins", 42f, 1f, 0f, 100f, ParameterFormat.Number);
+SliderParameter testState = new("TestState", 0.5f, 1f, 0f, 1f, ParameterFormat.State);
+
+ToggleParameter wingsToggle = new("Wings", false);
+
+Dictionary<string, IAvatarParameter> parameters = new();
+
+parameters.Add(chestSize.Name, chestSize);
+parameters.Add(tailLength.Name, tailLength);
+parameters.Add(earSize.Name, earSize);
+parameters.Add(wingSize.Name, wingSize);
+parameters.Add(muscleMass.Name, muscleMass);
+parameters.Add(avatarHeight.Name, avatarHeight);
+parameters.Add(testNumber.Name, testNumber);
+parameters.Add(testState.Name, testState);
+parameters.Add(wingsToggle.Name, wingsToggle);
+
 int triggerCount = 0;
 
-const float MuscleMassDefault = 0.5f;
-float MuscleMass = MuscleMassDefault;
-
-const float AvatarHeightDefault = 1.8f;
-const float AvatarHeightMin = 0.2f;
-const float AvatarHeightMax = 5.0f;
-float AvatarHeight = AvatarHeightDefault;
-
-const float sliderMin = 0f;
-const float sliderMax = 1f;
-
-Dictionary<string, string> triggers = new()
+Dictionary<string, List<TriggerAction>> triggers = new()
 {
-    { "bigger", "Grow" },
-    { "taller", "Grow" },
-    { "smaller", "Shrink" },
-    { "shorter", "Shrink" },
-    { "stronger", "MuscleMore" },
-    { "muscular", "MuscleMore" },
-    { "weaker", "MuscleLess" },
-    { "skinny", "MuscleLess" },
-    { "wings", "ToggleWings" }
+    { "bigger", [ new(AvatarAction.FloatIncrease, "AvatarHeight") ] },
+    { "taller", [ new(AvatarAction.FloatIncrease, "AvatarHeight") ] },
+    { "smaller", [ new(AvatarAction.FloatDecrease, "AvatarHeight") ] },
+    { "shorter", [ new(AvatarAction.FloatDecrease, "AvatarHeight") ] },
+    { "stronger", [ new(AvatarAction.FloatIncrease, "MuscleMass") ] },
+    { "muscular", [ new(AvatarAction.FloatIncrease, "MuscleMass") ] },
+    { "weaker", [ new(AvatarAction.FloatDecrease, "MuscleMass") ] },
+    { "skinny", [ new(AvatarAction.FloatDecrease, "MuscleMass") ] },
+    { "fly", [ new(AvatarAction.BoolEnable, "Wings") ] },
+    { "land", [ new(AvatarAction.BoolDisable, "Wings") ] },
+    { "wings", [ new(AvatarAction.BoolToggle, "Wings") ] },
+    { "normal", [ new(AvatarAction.Reset, "AvatarHeight") ] },
+
+    { "powerful", [
+        new(AvatarAction.FloatIncrease, "MuscleMass"),
+        new(AvatarAction.FloatIncrease, "ChestSize"),
+        new(AvatarAction.FloatIncrease, "AvatarHeight"),
+        new(AvatarAction.BoolEnable, "Wings")
+        ] },
+    { "weak", [
+        new(AvatarAction.FloatDecrease, "MuscleMass"),
+        new(AvatarAction.FloatDecrease, "ChestSize"),
+        new(AvatarAction.FloatDecrease, "AvatarHeight"),
+        new(AvatarAction.BoolDisable, "Wings")
+        ] }
 };
 
 // Title Change
@@ -63,9 +85,10 @@ void DisplayStartup()
 void DisplayAvatarState()
 {
     Console.WriteLine("--- Avatar State ---");
-    Console.WriteLine($"Current Height: {AvatarHeight:F2}");
-    Console.WriteLine($"Muscle Mass: {MuscleMass:P0}");
-    Console.WriteLine($"Wings Enabled: {wingsEnabled}");
+    foreach (IAvatarParameter parameter in parameters.Values)
+    {
+        Console.WriteLine($"{parameter.Name}: {parameter.GetFormattedValue()}");
+    }
     Console.WriteLine($"Triggers: {triggerCount}");
     Console.WriteLine();
 }
@@ -120,10 +143,9 @@ void AwaitTrigger()
                 break;
 
             default:
-                if (triggers.ContainsKey(line))
+                if (triggers.TryGetValue(line, out List<TriggerAction>? actions))
                 {
-                    string action = triggers[line];
-                    ExecuteTrigger(line, action);
+                    ExecuteTrigger(line, actions);
                 }
                 else
                 {
@@ -135,77 +157,118 @@ void AwaitTrigger()
 }
 
 // Avatar State Keyword
-void ExecuteTrigger(string trigger, string action)
+void ExecuteTrigger(string trigger, List<TriggerAction> actions)
 {
+    int successfulActions = 0;
+    int unsuccessfulActions = 0;
+
     Console.WriteLine($"Keyword detected: {trigger}");
     Console.WriteLine();
 
-    switch (action)
+    foreach (TriggerAction action in actions)
     {
-        case "Grow":
-            AvatarHeight = Math.Clamp(AvatarHeight + growthAmount, AvatarHeightMin, AvatarHeightMax);
-
-            if (AvatarHeight >= AvatarHeightMax)
-            {
-                Console.WriteLine("Maximum height has been reached.");
-                Console.WriteLine();
-            }
-
-            break;
-
-        case "Shrink":
-            AvatarHeight = Math.Clamp(AvatarHeight - growthAmount, AvatarHeightMin, AvatarHeightMax);
-
-            if (AvatarHeight <= AvatarHeightMin)
-            {
-                Console.WriteLine("Minimum height has been reached.");
-                Console.WriteLine();
-            }
-
-            break;
-
-        case "MuscleMore":
-            MuscleMass = Math.Clamp(MuscleMass + growthAmount, sliderMin, sliderMax);
-
-            if (MuscleMass >= sliderMax)
-            {
-                Console.WriteLine("Maximum muscle mass has been reached.");
-                Console.WriteLine();
-            }
-
-            break;
-
-        case "MuscleLess":
-            MuscleMass = Math.Clamp(MuscleMass - growthAmount, sliderMin, sliderMax);
-
-            if (MuscleMass <= sliderMin)
-            {
-                Console.WriteLine("Minimum muscle mass has been reached.");
-                Console.WriteLine();
-            }
-
-            break;
-
-        case "ToggleWings":
-            wingsEnabled = !wingsEnabled;
-            break;
-
-        default:
-            Console.WriteLine("Unknown Action");
-            return;
+        bool executed = ExecuteAction(action);
+        if (executed)
+        {
+            Console.WriteLine($"[OK] {action.Action} -> {action.Target}");
+            successfulActions++;
+        }
+        else
+        {
+            Console.WriteLine($"[ERROR] {action.Action} -> {action.Target}");
+            unsuccessfulActions++;
+        }
     }
+
+    Console.WriteLine($"Successful: {successfulActions}/{actions.Count}");
+    if (unsuccessfulActions > 0) Console.WriteLine($"Unsuccessful: {unsuccessfulActions}");
 
     triggerCount++;
 
     DisplayAvatarState();
 }
 
+bool ExecuteAction(TriggerAction triggerAction)
+{
+    if (!parameters.TryGetValue(triggerAction.Target, out IAvatarParameter? parameter))
+    {
+        return false;
+    }
+    switch (triggerAction.Action)
+    {
+        case AvatarAction.FloatIncrease:
+            if (parameter is SliderParameter floatUp)
+            {
+                floatUp.Increase();
+
+                if (floatUp.Value >= floatUp.Max)
+                {
+                    Console.WriteLine($"Maximum value for {triggerAction.Target} has been reached.");
+                    Console.WriteLine();
+                }
+
+                return true;
+            }
+
+            return false;
+
+        case AvatarAction.FloatDecrease:
+            if (parameter is SliderParameter floatDown)
+            {
+                floatDown.Decrease();
+
+                if (floatDown.Value <= floatDown.Min)
+                {
+                    Console.WriteLine($"Minimum value for {triggerAction.Target} has been reached.");
+                    Console.WriteLine();
+                }
+
+                return true;
+            }
+
+            return false;
+
+        case AvatarAction.BoolToggle:
+            if (parameter is ToggleParameter boolToggle)
+            {
+                boolToggle.Toggle();
+                return true;
+            }
+            return false;
+
+        case AvatarAction.BoolEnable:
+            if (parameter is ToggleParameter boolOn)
+            {
+                boolOn.Enable();
+                return true;
+            }
+            return false;
+
+        case AvatarAction.BoolDisable:
+            if (parameter is ToggleParameter boolOff)
+            {
+                boolOff.Disable();
+                return true;
+            }
+            return false;
+
+        case AvatarAction.Reset:
+            parameter.Reset();
+            return true;
+
+        default:
+            Console.WriteLine("Unknown Action");
+            return false;
+    }
+}
+
 void ExecuteReset()
 {
     triggerCount = 0;
-    wingsEnabled = wingsDefault;
-    AvatarHeight = AvatarHeightDefault;
-    MuscleMass = MuscleMassDefault;
+    foreach (IAvatarParameter parameter in parameters.Values)
+    {
+        parameter.Reset();
+    }
 
     DisplayAvatarState();
 }
@@ -224,16 +287,20 @@ void ExecuteHelp()
     Console.WriteLine();
     Console.WriteLine("Available keywords:");
     foreach (var trigger in triggers)
-    { 
-        Console.WriteLine($" - {trigger.Key,-10} -> {trigger.Value}"); 
+    {
+        Console.WriteLine($"{trigger.Key}");
+        foreach (TriggerAction action in trigger.Value)
+        {
+            Console.WriteLine($" - {action.Action} -> {action.Target}");
+        }
+        Console.WriteLine();
     }
-    Console.WriteLine();
 }
 
 void SimulateTriggers()
 {
     foreach (var trigger in triggers)
-    {  
+    {
         ExecuteTrigger(trigger.Key, trigger.Value);
     }
 }
