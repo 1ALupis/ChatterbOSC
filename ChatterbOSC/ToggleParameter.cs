@@ -22,23 +22,39 @@ public class ToggleParameter : IAvatarParameter
         return Value ? "Enabled" : "Disabled";
     }
 
-    public void Toggle()
+    public ActionResult Toggle()
     {
         Value = !Value;
+        return ActionResult.Success;
     }
 
-    public void Enable()
+    public ActionResult Enable()
     {
+        if (Value)
+        {
+            return ActionResult.Skipped;
+        }
         Value = true;
+        return ActionResult.Success;
     }
 
-    public void Disable()
+    public ActionResult Disable()
     {
+        if (!Value)
+        {
+            return ActionResult.Skipped;
+        }
         Value = false;
+        return ActionResult.Success;
     }
 
-    public void Reset()
+    public ActionResult Reset()
     {
+        if (Value == DefaultValue)
+        {
+            return ActionResult.Skipped;
+        }
         Value = DefaultValue;
+        return ActionResult.Success;
     }
 }

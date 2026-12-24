@@ -47,18 +47,43 @@ public class SliderParameter : IAvatarParameter
 
     }
 
-    public void Increase()
+    public ActionResult Increase(float? step = null, float? limit = null)
     {
-        Value = Math.Clamp(Value + Step, Min, Max);
+        float effectiveStep = step ?? Step;
+        float effectiveLimit = limit ?? Max;
+
+        if (Value >= effectiveLimit)
+        {
+            return ActionResult.Skipped;
+        }
+
+        Value = Math.Min(Value + effectiveStep, effectiveLimit);
+
+        return ActionResult.Success;
     }
 
-    public void Decrease()
+    public ActionResult Decrease(float? step = null, float? limit = null)
     {
-        Value = Math.Clamp(Value - Step, Min, Max);
+        float effectiveStep = step ?? Step;
+        float effectiveLimit = limit ?? Min;
+
+        if (Value <= effectiveLimit)
+        {
+            return ActionResult.Skipped;
+        }
+
+        Value = Math.Max(Value - effectiveStep, effectiveLimit);
+
+        return ActionResult.Success;
     }
 
-    public void Reset()
+    public ActionResult Reset()
     {
+        if (Value == DefaultValue)
+        {
+            return ActionResult.Skipped;
+        }
         Value = DefaultValue;
+        return ActionResult.Success;
     }
 }

@@ -1,0 +1,35 @@
+{
+  "Name": "ChatterbOSC",
+  "Version": "0.1.0",
+  "Author": "1ALupis",
+  "EnableLogging": true,
+  "OscPort": 9000,
+  "Sliders": [
+    {
+      "Name": "MuscleMass",
+      "DefaultValue": 0.5,
+      "Step": 0.1,
+      "Min": 0,
+      "Max": 1,
+      "Format": "Percentage"
+    },
+    {
+      "Name": "AvatarHeight",
+      "DefaultValue": 1.8,
+      "Step": 0.1,
+      "Min": 0.2,
+      "Max": 5,
+      "Format": "Meters"
+    }
+  ],
+  "Toggles": [
+    {
+      "Name": "Wings",
+      "DefaultValue": false
+    },
+    {
+      "Name": "Shirt",
+      "DefaultValue": true
+    }
+  ]
+}

@@ -8,7 +8,7 @@ namespace ChatterbOSC
     {
         string Name { get; }
 
-        void Reset();
+        ActionResult Reset();
 
         string GetFormattedValue();
     }
