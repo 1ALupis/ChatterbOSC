@@ -14,6 +14,9 @@ const string author = "1ALupis";
 string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 string configDirectory = Path.Combine(appData, name);
 string triggersPath = Path.Combine(configDirectory, "triggers.json");
+string profilesDirectory = Path.Combine(configDirectory, "Profiles");
+string universalConfigPath = Path.Combine(configDirectory, "Universal.json");
+string settingsPath = Path.Combine(configDirectory, "Settings.json");
 
 JsonSerializerOptions jsonOptions = new()
 {
@@ -22,6 +25,10 @@ JsonSerializerOptions jsonOptions = new()
 };
 
 jsonOptions.Converters.Add(new JsonStringEnumConverter());
+
+AppSettings? loadedSettings = LoadOrCreateSettings();
+bool canSaveSettings = loadedSettings != null;
+AppSettings settings = loadedSettings ?? new AppSettings();
 
 Dictionary<string, IAvatarParameter> parameters = new(StringComparer.Ordinal);
 
@@ -70,7 +77,7 @@ void SaveTriggers()
     }
 }
 
-bool SaveAvatarConfig(AvatarConfig config, string filePath)
+bool SaveJson<T>(T data, string filePath)
 {
     try
     {
@@ -82,7 +89,7 @@ bool SaveAvatarConfig(AvatarConfig config, string filePath)
             Directory.CreateDirectory(directory);
         }
 
-        string configJson = JsonSerializer.Serialize(config, jsonOptions);
+        string configJson = JsonSerializer.Serialize(data, jsonOptions);
 
         File.WriteAllText(fullPath, configJson);
         Console.WriteLine("Settings saved successfully");
@@ -93,6 +100,55 @@ bool SaveAvatarConfig(AvatarConfig config, string filePath)
     {
         Console.WriteLine("Unable to save file");
         Console.WriteLine(err.Message);
+        return false;
+    }
+
+    return true;
+}
+
+void ListProfiles()
+{
+    try
+    {
+        Directory.CreateDirectory(profilesDirectory);
+
+        string[] files = Directory.GetFiles(profilesDirectory, "*.json");
+
+        if (files.Length == 0)
+        {
+            Console.WriteLine("No profiles found.");
+            return;
+        }
+
+        Console.WriteLine("--- Available Profiles ---");
+
+        foreach (var file in files.OrderBy(file => Path.GetFileNameWithoutExtension(file), StringComparer.OrdinalIgnoreCase))
+        {
+            Console.WriteLine($" - {Path.GetFileNameWithoutExtension(file)}");
+        }
+
+        Console.WriteLine($"Profiles found: {files.Length}");
+    }
+    catch (Exception err) when (
+        err is IOException or UnauthorizedAccessException)
+    {
+        Console.WriteLine("Unable to list profiles:");
+        Console.WriteLine(err.Message);
+    }
+}
+
+bool IsValidProfileName(string name)
+{
+    if (string.IsNullOrWhiteSpace(name) || 
+        name is "." or ".." || 
+        name.Contains('/') ||
+        name.Contains('\\'))
+    {
+        return false;
+    }
+
+    if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+    {
         return false;
     }
 
@@ -137,7 +193,7 @@ void LoadTriggers()
     }
 }
 
-AvatarConfig? LoadAvatarConfig(string filePath)
+T? LoadJson<T>(string filePath) where T : class
 {
     try
     {
@@ -150,15 +206,15 @@ AvatarConfig? LoadAvatarConfig(string filePath)
             return null;
         }
 
-        AvatarConfig? loadedConfig = JsonSerializer.Deserialize<AvatarConfig>(configJson, jsonOptions);
+        T? data = JsonSerializer.Deserialize<T>(configJson, jsonOptions);
 
-        if (loadedConfig == null)
+        if (data == null)
         {
             Console.WriteLine("Settings file contains null");
             return null;
         }
 
-        return loadedConfig;
+        return data;
     }
     catch (Exception err) when (
         err is IOException or UnauthorizedAccessException)
@@ -175,12 +231,47 @@ AvatarConfig? LoadAvatarConfig(string filePath)
     return null;
 }
 
+AppSettings? LoadOrCreateSettings()
+{
+    if (File.Exists(settingsPath))
+    {
+        return LoadJson<AppSettings>(settingsPath);
+    }
+
+    AppSettings settings = new();
+    if (!SaveJson(settings, settingsPath)) return null;
+
+    return settings;
+}
+
+void TestAppSettings()
+{
+    AppSettings settings = new()
+    {
+        LastProfile = "Heroid",
+        RestoreLastProfile = true
+    };
+
+    if (!SaveJson(settings, settingsPath)) return;
+    var loadedSettings = LoadJson<AppSettings>(settingsPath);
+    if (loadedSettings == null) return;
+
+    Console.WriteLine($"Last profile: {loadedSettings.LastProfile}");
+    Console.WriteLine($"Restore last profile: {loadedSettings.RestoreLastProfile}");
+}
+
 bool LoadAndApplyConfig(string filePath)
 {
-    var config = LoadAvatarConfig(filePath);
+    var config = LoadJson<AvatarConfig>(filePath);
     if (config == null) return false;
 
-    return ApplyConfig(config);
+    if (!config.InheritUniversal) return ApplyConfig(config);
+
+    var universalConfig = LoadOrCreateUniversalConfig();
+
+    if (universalConfig == null) return false;
+
+    return ApplyMergedConfig(universalConfig, config);
 }
 
 List<ValidationMessage> ValidateSlider(SliderConfig slider)
@@ -642,6 +733,61 @@ AvatarConfig CreateDefaultConfig()
             },
         }
     };
+
+    return config;
+}
+
+AvatarConfig CreateUniversalConfig()
+{
+    AvatarConfig config = new()
+    {
+        InheritUniversal = false,
+
+        Sliders =
+        [
+            new()
+            {
+                Name = "AvatarHeight",
+                DefaultValue = 1.8f,
+                Step = 0.1f,
+                Min = 0.2f,
+                Max = 5f,
+                Format = ParameterFormat.Meters
+            }
+            ],
+
+        Triggers = new()
+        {
+            {
+                "bigger", [new(AvatarAction.FloatIncrease, "AvatarHeight")]
+            },
+            {
+                "taller", [new(AvatarAction.FloatIncrease, "AvatarHeight")]
+            },
+            {
+                "smaller", [new(AvatarAction.FloatDecrease, "AvatarHeight")]
+            },
+            {
+                "shorter", [new(AvatarAction.FloatDecrease, "AvatarHeight")]
+            },
+            {
+                "normal", [new(AvatarAction.Reset, "AvatarHeight")]
+            }
+        }
+    };
+
+    return config;
+}
+
+AvatarConfig? LoadOrCreateUniversalConfig()
+{
+    if (File.Exists(universalConfigPath))
+    {
+        return LoadJson<AvatarConfig>(universalConfigPath);
+    }
+
+    var config = CreateUniversalConfig();
+    if (!SaveJson(config, universalConfigPath)) return null;
 
     return config;
 }
@@ -1176,20 +1322,24 @@ void AwaitTrigger()
     while (true)
     {
         Console.Write("Enter keyword: ");
-        string? line = Console.ReadLine()?.Trim().ToLowerInvariant();
+        string? input = Console.ReadLine()?.Trim();
 
-        if (line == "exit" || line == "quit" || line == "close" || line == null)
+        if (input == null)
         {
-            Console.WriteLine("gud nai :3");
+            Console.WriteLine("why would you do that, night");
             break;
         }
 
-        if (line == "")
+        if (input == "")
         {
             continue;
         }
 
-        switch (line)
+        string[] parts = input.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+        string command = parts[0].ToLowerInvariant();
+        string? argument = parts.Length == 2 ? parts[1] : null;
+
+        switch (command)
         {
             case "status":
             case "state":
@@ -1228,22 +1378,46 @@ void AwaitTrigger()
                 break;
 
             case "loadprofile":
-                if (LoadAndApplyConfig("Profiles/Heroid.json"))
+                if (string.IsNullOrWhiteSpace(argument))
+                {
+                    Console.WriteLine("Usage: loadprofile <profile name>");
+                    break;
+                }
+
+                if (!IsValidProfileName(argument))
+                {
+                    Console.WriteLine("Invalid profile name.");
+                    break;
+                }
+
+                var profile = Path.Combine(profilesDirectory, $"{argument}.json");
+
+                if (LoadAndApplyConfig(profile))
                 {
                     Console.WriteLine("Profile loaded successfully.");
+                    DisplayAvatarState();
                 }
                 else
                 {
                     Console.WriteLine("Failed to load profile.");
                 }
 
-                DisplayAvatarState();
                 break;
 
+            case "list":
+                ListProfiles();
+                break;
+
+            case "exit":
+            case "quit":
+            case "close":
+                Console.WriteLine("gud nai :3");
+                return;
+
             default:
-                if (triggers.TryGetValue(line, out List<TriggerAction>? actions))
+                if (triggers.TryGetValue(input, out List<TriggerAction>? actions))
                 {
-                    ExecuteTrigger(line, actions);
+                    ExecuteTrigger(input, actions);
                 }
                 else
                 {
@@ -1371,6 +1545,7 @@ void ExecuteHelp()
     Console.WriteLine(" reset");
     Console.WriteLine(" save");
     Console.WriteLine(" load");
+    Console.WriteLine(" list");
     Console.WriteLine(" help");
     Console.WriteLine(" exit");
     Console.WriteLine();
@@ -1394,7 +1569,7 @@ void SimulateTriggers()
     }
 }
 
-TestApplyMergedConfig();
+// TestApplyMergedConfig();
 
 DisplayStartup();
 
