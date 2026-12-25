@@ -233,7 +233,8 @@ List<ValidationMessage> ValidateToggle(ToggleConfig toggle)
 List<ValidationMessage> ValidateTriggers(
     Dictionary<string, List<TriggerAction>> triggerConfig,
     Dictionary<string, ParameterType> parameterTypes,
-    Dictionary<string, SliderConfig> sliderConfigs)
+    Dictionary<string, SliderConfig> sliderConfigs,
+    bool validateTriggerReferences = true)
 {
     List<ValidationMessage> messages = new();
     HashSet<string> triggerNames = new(StringComparer.OrdinalIgnoreCase);
@@ -263,13 +264,16 @@ List<ValidationMessage> ValidateTriggers(
             {
                 messages.Add(new(ValidationSeverity.Error, $"{displayName}: Action target cannot be empty."));
             }
-            else if (!parameterTypes.TryGetValue(action.Target, out ParameterType targetType))
+            else if (validateTriggerReferences)
             {
-                messages.Add(new(ValidationSeverity.Error, $"{displayName}: Target {action.Target} does not exist."));
-            }
-            else if (!IsActionCompatible(action.Action, targetType))
-            {
-                messages.Add(new(ValidationSeverity.Error, $"{displayName}: {action.Action} is incompatible with {action.Target} ({targetType})."));
+                if (!parameterTypes.TryGetValue(action.Target, out ParameterType targetType))
+                {
+                    messages.Add(new(ValidationSeverity.Error, $"{displayName}: Target {action.Target} does not exist."));
+                }
+                else if (!IsActionCompatible(action.Action, targetType))
+                {
+                    messages.Add(new(ValidationSeverity.Error, $"{displayName}: {action.Action} is incompatible with {action.Target} ({targetType})."));
+                }
             }
 
             if ((action.Action is AvatarAction.BoolEnable or AvatarAction.BoolDisable or AvatarAction.BoolToggle or AvatarAction.Reset)
@@ -284,7 +288,8 @@ List<ValidationMessage> ValidateTriggers(
                     messages.Add(new(ValidationSeverity.Error, $"{displayName}: Step can't be zero or negative ({action.Step})."));
                 }
 
-                if (action.Limit.HasValue
+                if (validateTriggerReferences
+                    && action.Limit.HasValue
                     && !string.IsNullOrWhiteSpace(action.Target)
                     && sliderConfigs.TryGetValue(action.Target, out SliderConfig? slider))
                 {
@@ -321,7 +326,7 @@ bool IsActionCompatible(AvatarAction action, ParameterType targetType)
     }
 }
 
-List<ValidationMessage> ValidateAvatarConfig(AvatarConfig config)
+List<ValidationMessage> ValidateAvatarConfig(AvatarConfig config, bool validateTriggerReferences = true)
 {
     List<ValidationMessage> messages = new();
     Dictionary<string, ParameterType> parameterTypes = new(StringComparer.Ordinal);
@@ -356,9 +361,165 @@ List<ValidationMessage> ValidateAvatarConfig(AvatarConfig config)
         }
     }
 
-    messages.AddRange(ValidateTriggers(config.Triggers, parameterTypes, sliderConfigs));
+    if (validateTriggerReferences) messages.AddRange(ValidateTriggers(config.Triggers, parameterTypes, sliderConfigs));
 
     return messages;
+}
+
+bool ApplyMergedConfig(AvatarConfig universalConfig, AvatarConfig avatarConfig)
+{
+    List<ValidationMessage> messages = new();
+
+    messages.AddRange(ValidateAvatarConfig(universalConfig, false));
+    messages.AddRange(ValidateAvatarConfig(avatarConfig, false));
+
+    DisplayValidationResults(messages);
+
+    if (!IsConfigValid(messages)) return false;
+
+    var mergedConfig = MergeConfigs(universalConfig, avatarConfig);
+    return ApplyConfig(mergedConfig);
+}
+
+void TestApplyMergedConfig()
+{
+    AvatarConfig universalConfig = new()
+    {
+        InheritUniversal = false,
+
+        Sliders =
+        [
+            new()
+            {
+                Name = "AvatarHeight",
+                DefaultValue = 1.8f,
+                Step = 0.1f,
+                Min = 0.2f,
+                Max = 5f,
+                Format = ParameterFormat.Meters
+            }
+        ]
+    };
+
+    AvatarConfig avatarConfig = new()
+    {
+        InheritUniversal = true,
+
+        Sliders =
+        [
+            new()
+            {
+                Name = "MuscleMass",
+                DefaultValue = 0.5f,
+                Step = 0.1f
+            }
+        ],
+
+        Toggles =
+        [
+            new()
+            {
+                Name = "Wings",
+                DefaultValue = false
+            }
+        ],
+
+        Triggers = new()
+        {
+            {
+                "bigger",
+                [new(AvatarAction.FloatIncrease, "AvatarHeight")]
+            },
+            {
+                "powerful",
+                [
+                    new(AvatarAction.FloatIncrease, "MuscleMass"),
+                    new(AvatarAction.BoolEnable, "Wings")
+                ]
+            }
+        }
+    };
+
+    // Test 1 - Apply valid configuration
+    Console.WriteLine("=== TEST 1: Valid Configuration ===");
+
+    bool applied = ApplyMergedConfig(universalConfig, avatarConfig);
+
+    Console.WriteLine($"Applied: {applied}");
+    DisplayAvatarState();
+
+    if (!applied) return;
+
+    // Test 2 - Execute multi-action keyword
+    Console.WriteLine("=== TEST 2: Execute Trigger ===");
+
+    ExecuteTrigger("powerful", triggers["powerful"]);
+
+    // Test 3 - Introduce duplicate slider
+    Console.WriteLine("=== TEST 3: Invalid Configuration ===");
+
+    avatarConfig.Sliders.Add(new()
+    {
+        Name = "MuscleMass",
+        DefaultValue = 0.9f,
+        Step = 0.2f
+    });
+
+    applied = ApplyMergedConfig(universalConfig, avatarConfig);
+
+    Console.WriteLine($"Applied: {applied}");
+    DisplayAvatarState();
+}
+
+void TestMergedValidation()
+{
+    AvatarConfig universalConfig = new()
+    {
+        Sliders =
+        [
+            new()
+            {
+                Name = "AvatarHeight",
+                Step = 0.1f,
+                Min = 0.2f,
+                Max = 5f,
+                Format = ParameterFormat.Meters
+            }
+        ]
+    };
+
+    AvatarConfig avatarConfig = new()
+    {
+        Triggers = new()
+        {
+            {
+                "bigger", [new(AvatarAction.FloatIncrease, "AvatarHeight", 0.1f)]
+            },
+            {
+                "massive", [new(AvatarAction.FloatIncrease, "AvatarHeight", 0.5f, 10f)]
+            },
+            {
+                "broken", [new(AvatarAction.FloatIncrease, "Beans")]
+            },
+            {
+                "negative", [new(AvatarAction.FloatDecrease, "AvatarHeight", -0.5f)]
+            }
+        }
+    };
+
+    var beforeMerge = ValidateAvatarConfig(avatarConfig, false);
+
+    Console.WriteLine("-- Validation before merge ---");
+    DisplayValidationResults(beforeMerge);
+    Console.WriteLine();
+
+    var merged = MergeConfigs(universalConfig, avatarConfig);
+
+    var afterMerge = ValidateAvatarConfig(merged);
+
+    Console.WriteLine("-- Validation after merge ---");
+    DisplayValidationResults(afterMerge);
+    Console.WriteLine();
 }
 
 /*
@@ -562,6 +723,107 @@ List<ToggleConfig> MergeToggles(AvatarConfig universalConfig, AvatarConfig avata
     }
 
     return mergedToggles.Values.ToList();
+}
+
+List<T> MergeParameters<T>(List <T> universalParameters, List<T> avatarParameters, bool inheritUniversal, Func<T, T> copyParameter) where T : IParameterConfig
+{
+    Dictionary<string, T> mergedParameters = new(StringComparer.Ordinal);
+
+    if (inheritUniversal)
+    {
+        foreach (var universalParameter in universalParameters)
+        {
+            var copy = copyParameter(universalParameter);
+            mergedParameters[universalParameter.Name] = copy;
+        }
+    }
+
+    foreach (var avatarParameter in avatarParameters)
+    {
+        var copy = copyParameter(avatarParameter);
+        mergedParameters[avatarParameter.Name] = copy;
+    }
+
+    return mergedParameters.Values.ToList();
+}
+
+AvatarConfig MergeConfigs(AvatarConfig universalConfig, AvatarConfig avatarConfig)
+{
+    AvatarConfig mergedConfig = new();
+
+    mergedConfig.Sliders = MergeParameters(universalConfig.Sliders, avatarConfig.Sliders, avatarConfig.InheritUniversal, slider => new SliderConfig(slider));
+    mergedConfig.Toggles = MergeParameters(universalConfig.Toggles, avatarConfig.Toggles, avatarConfig.InheritUniversal, toggle => new ToggleConfig(toggle));
+    mergedConfig.Triggers = MergeTriggers(universalConfig, avatarConfig);
+
+    return mergedConfig;
+}
+
+void TestParameterMerging()
+{
+    AvatarConfig universalConfig = new()
+    {
+        Sliders =
+        [
+            new()
+            {
+                Name = "AvatarHeight",
+                Step = 0.1f,
+                Min = 0.2f,
+                Max = 5f
+            },
+            new()
+            {
+                Name = "TestSlider",
+                Step = 0.05f,
+                Min = 0f,
+                Max = 1f
+            }
+        ],
+    };
+
+    AvatarConfig avatarConfig = new()
+    {
+        InheritUniversal = true,
+
+        Sliders =
+        [
+            new()
+            {
+                Name = "AvatarHeight",
+                Step = 0.25f,
+                Min = 0.5f,
+                Max = 10f
+            },
+            new()
+            {
+                Name = "MuscleMass",
+                Step = 0.1f
+            }
+        ],
+    };
+
+    var merged = MergeParameters(
+    universalConfig.Sliders,
+    avatarConfig.Sliders,
+    avatarConfig.InheritUniversal,
+    slider => slider);
+
+    foreach (var param in merged)
+    {
+        Console.WriteLine($"Name: {param.Name}");
+        Console.WriteLine($"Step: {param.Step}");
+        Console.WriteLine($"Min: {param.Min}");
+        Console.WriteLine($"Max: {param.Max}");
+    }
+
+    var mergedHeight = merged.First(s => s.Name == "AvatarHeight");
+    var originalHeight = avatarConfig.Sliders.First(s => s.Name == "AvatarHeight");
+
+    mergedHeight.Step = 0.99f;
+
+    Console.WriteLine(mergedHeight.Step);
+    Console.WriteLine(originalHeight.Step);
+    Console.WriteLine(ReferenceEquals(mergedHeight, originalHeight));
 }
 
 void DisplayValue<T>(T value)
@@ -1132,28 +1394,7 @@ void SimulateTriggers()
     }
 }
 
-DisplayValue("Beans");
-DisplayValue(42);
-DisplayValue(0.75f);
-DisplayValue(true);
-DisplayValue(new SliderConfig());
-DisplayValue(new ToggleConfig());
-
-List<string> names = ["Beans", "Greens", "Potatoes"];
-List<int> numbers = [10, 20, 30];
-
-Console.WriteLine(CountItems(names));
-Console.WriteLine(CountItems(numbers));
-
-var config = CreateDefaultConfig();
-
-DisplayNames(config.Sliders);
-DisplayNames(config.Toggles);
-
-Console.WriteLine(CountItems(config.Sliders));
-Console.WriteLine(CountItems(config.Toggles));
-
-TestTriggerInheritance();
+TestApplyMergedConfig();
 
 DisplayStartup();
 
