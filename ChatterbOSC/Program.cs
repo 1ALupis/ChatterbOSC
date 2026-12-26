@@ -1,19 +1,17 @@
 ﻿using ChatterbOSC;
 using System;
-using System.Diagnostics.Metrics;
 using System.IO;
 using System.Linq;
-using System.Reflection.Metadata.Ecma335;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 const string name = "ChatterbOSC";
-const string version = "0.2.1";
+const string version = "0.3.0";
 const string author = "1ALupis";
 
 string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 string configDirectory = Path.Combine(appData, name);
-string triggersPath = Path.Combine(configDirectory, "triggers.json");
 string profilesDirectory = Path.Combine(configDirectory, "Profiles");
 string universalConfigPath = Path.Combine(configDirectory, "Universal.json");
 string settingsPath = Path.Combine(configDirectory, "Settings.json");
@@ -55,26 +53,6 @@ void DisplayStartup()
     Console.WriteLine();
     Console.WriteLine($"{name} is ready!");
     Console.WriteLine();
-}
-
-void SaveTriggers()
-{
-    try
-    {
-        string triggerJson = JsonSerializer.Serialize(triggers, jsonOptions);
-
-        Directory.CreateDirectory(configDirectory);
-
-        File.WriteAllText(triggersPath, triggerJson);
-        Console.WriteLine("Settings saved successfully");
-        Console.WriteLine(triggersPath);
-    }
-    catch (Exception err) when (
-        err is IOException or UnauthorizedAccessException)
-    {
-        Console.WriteLine("Unable to save file");
-        Console.WriteLine(err.Message);
-    }
 }
 
 bool SaveJson<T>(T data, string filePath)
@@ -139,8 +117,8 @@ void ListProfiles()
 
 bool IsValidProfileName(string name)
 {
-    if (string.IsNullOrWhiteSpace(name) || 
-        name is "." or ".." || 
+    if (string.IsNullOrWhiteSpace(name) ||
+        name is "." or ".." ||
         name.Contains('/') ||
         name.Contains('\\'))
     {
@@ -155,42 +133,21 @@ bool IsValidProfileName(string name)
     return true;
 }
 
-void LoadTriggers()
+bool RestoreLastProfile()
 {
-    try
-    {
-        string triggerJson = File.ReadAllText(triggersPath);
+    if (!settings.RestoreLastProfile) return false;
+    if (string.IsNullOrWhiteSpace(settings.LastProfile)) return false;
+    if (!IsValidProfileName(settings.LastProfile)) return false;
 
-        if (string.IsNullOrWhiteSpace(triggerJson))
-        {
-            Console.WriteLine("Settings file is empty");
-            return;
-        }
+    return LoadAndApplyConfig(Path.Combine(profilesDirectory, $"{settings.LastProfile}.json"));
+}
 
-        Dictionary<string, List<TriggerAction>>? loadedTriggers =
-        JsonSerializer.Deserialize<Dictionary<string, List<TriggerAction>>>(
-            triggerJson, jsonOptions);
+bool ApplyUniversalConfig()
+{
+    var config = LoadOrCreateUniversalConfig();
+    if (config == null) return false;
 
-        if (loadedTriggers == null)
-        {
-            Console.WriteLine("Settings file contains null");
-            return;
-        }
-
-        triggers = new(loadedTriggers, StringComparer.OrdinalIgnoreCase);
-        Console.WriteLine("Settings loaded successfully");
-    }
-    catch (Exception err) when (
-        err is IOException or UnauthorizedAccessException)
-    {
-        Console.WriteLine("Unable to load file");
-        Console.WriteLine(err.Message);
-    }
-    catch (JsonException err)
-    {
-        Console.WriteLine("Failed to load settings, file malformed");
-        Console.WriteLine(err.Message);
-    }
+    return ApplyConfig(config);
 }
 
 T? LoadJson<T>(string filePath) where T : class
@@ -244,20 +201,50 @@ AppSettings? LoadOrCreateSettings()
     return settings;
 }
 
-void TestAppSettings()
+bool CreateProfile(string profileName, bool inheritUniversal = true)
 {
-    AppSettings settings = new()
+    if (!IsValidProfileName(profileName)) return false;
+
+    var profile = Path.Combine(profilesDirectory, $"{profileName}.json");
+    if (File.Exists(profile))
     {
-        LastProfile = "Heroid",
-        RestoreLastProfile = true
+        Console.WriteLine("A profile with that name already exists.");
+        return false;
+    }
+
+    AvatarConfig config = new()
+    {
+        InheritUniversal = inheritUniversal
     };
 
-    if (!SaveJson(settings, settingsPath)) return;
-    var loadedSettings = LoadJson<AppSettings>(settingsPath);
-    if (loadedSettings == null) return;
+    return SaveJson(config, profile);
+}
 
-    Console.WriteLine($"Last profile: {loadedSettings.LastProfile}");
-    Console.WriteLine($"Restore last profile: {loadedSettings.RestoreLastProfile}");
+bool DuplicateProfile(string sourceName, string destinationName)
+{
+    if (!IsValidProfileName(sourceName)) return false;
+    if (!IsValidProfileName(destinationName)) return false;
+
+    var source = Path.Combine(profilesDirectory, $"{sourceName}.json");
+    var destination = Path.Combine(profilesDirectory, $"{destinationName}.json");
+
+    if (!File.Exists(source))
+    {
+        Console.WriteLine("The source profile doesn't exist.");
+        return false;
+    }
+
+    if (File.Exists(destination))
+    {
+        Console.WriteLine("A profile with the destination name already exists.");
+        return false;
+    }
+
+    var loaded = LoadJson<AvatarConfig>(source);
+
+    if (loaded == null) return false;
+
+    return SaveJson(loaded, destination);
 }
 
 bool LoadAndApplyConfig(string filePath)
@@ -452,7 +439,8 @@ List<ValidationMessage> ValidateAvatarConfig(AvatarConfig config, bool validateT
         }
     }
 
-    if (validateTriggerReferences) messages.AddRange(ValidateTriggers(config.Triggers, parameterTypes, sliderConfigs));
+    messages.AddRange(ValidateTriggers(
+        config.Triggers, parameterTypes, sliderConfigs, validateTriggerReferences));
 
     return messages;
 }
@@ -470,271 +458,6 @@ bool ApplyMergedConfig(AvatarConfig universalConfig, AvatarConfig avatarConfig)
 
     var mergedConfig = MergeConfigs(universalConfig, avatarConfig);
     return ApplyConfig(mergedConfig);
-}
-
-void TestApplyMergedConfig()
-{
-    AvatarConfig universalConfig = new()
-    {
-        InheritUniversal = false,
-
-        Sliders =
-        [
-            new()
-            {
-                Name = "AvatarHeight",
-                DefaultValue = 1.8f,
-                Step = 0.1f,
-                Min = 0.2f,
-                Max = 5f,
-                Format = ParameterFormat.Meters
-            }
-        ]
-    };
-
-    AvatarConfig avatarConfig = new()
-    {
-        InheritUniversal = true,
-
-        Sliders =
-        [
-            new()
-            {
-                Name = "MuscleMass",
-                DefaultValue = 0.5f,
-                Step = 0.1f
-            }
-        ],
-
-        Toggles =
-        [
-            new()
-            {
-                Name = "Wings",
-                DefaultValue = false
-            }
-        ],
-
-        Triggers = new()
-        {
-            {
-                "bigger",
-                [new(AvatarAction.FloatIncrease, "AvatarHeight")]
-            },
-            {
-                "powerful",
-                [
-                    new(AvatarAction.FloatIncrease, "MuscleMass"),
-                    new(AvatarAction.BoolEnable, "Wings")
-                ]
-            }
-        }
-    };
-
-    // Test 1 - Apply valid configuration
-    Console.WriteLine("=== TEST 1: Valid Configuration ===");
-
-    bool applied = ApplyMergedConfig(universalConfig, avatarConfig);
-
-    Console.WriteLine($"Applied: {applied}");
-    DisplayAvatarState();
-
-    if (!applied) return;
-
-    // Test 2 - Execute multi-action keyword
-    Console.WriteLine("=== TEST 2: Execute Trigger ===");
-
-    ExecuteTrigger("powerful", triggers["powerful"]);
-
-    // Test 3 - Introduce duplicate slider
-    Console.WriteLine("=== TEST 3: Invalid Configuration ===");
-
-    avatarConfig.Sliders.Add(new()
-    {
-        Name = "MuscleMass",
-        DefaultValue = 0.9f,
-        Step = 0.2f
-    });
-
-    applied = ApplyMergedConfig(universalConfig, avatarConfig);
-
-    Console.WriteLine($"Applied: {applied}");
-    DisplayAvatarState();
-}
-
-void TestMergedValidation()
-{
-    AvatarConfig universalConfig = new()
-    {
-        Sliders =
-        [
-            new()
-            {
-                Name = "AvatarHeight",
-                Step = 0.1f,
-                Min = 0.2f,
-                Max = 5f,
-                Format = ParameterFormat.Meters
-            }
-        ]
-    };
-
-    AvatarConfig avatarConfig = new()
-    {
-        Triggers = new()
-        {
-            {
-                "bigger", [new(AvatarAction.FloatIncrease, "AvatarHeight", 0.1f)]
-            },
-            {
-                "massive", [new(AvatarAction.FloatIncrease, "AvatarHeight", 0.5f, 10f)]
-            },
-            {
-                "broken", [new(AvatarAction.FloatIncrease, "Beans")]
-            },
-            {
-                "negative", [new(AvatarAction.FloatDecrease, "AvatarHeight", -0.5f)]
-            }
-        }
-    };
-
-    var beforeMerge = ValidateAvatarConfig(avatarConfig, false);
-
-    Console.WriteLine("-- Validation before merge ---");
-    DisplayValidationResults(beforeMerge);
-    Console.WriteLine();
-
-    var merged = MergeConfigs(universalConfig, avatarConfig);
-
-    var afterMerge = ValidateAvatarConfig(merged);
-
-    Console.WriteLine("-- Validation after merge ---");
-    DisplayValidationResults(afterMerge);
-    Console.WriteLine();
-}
-
-/*
-void TestValidationMessages()
-{
-    List<ValidationMessage> messages = new();
-
-    messages.Add(new(ValidationSeverity.Info, "dont worry about it"));
-    messages.Add(new(ValidationSeverity.Warning, "uh oh"));
-    messages.Add(new(ValidationSeverity.Error, "OH SHIT OH FUCK."));
-
-    foreach (ValidationMessage message in messages)
-    {
-        Console.WriteLine($"[{message.Severity}] {message.Message}");
-    }
-}
-*/
-
-AvatarConfig CreateDefaultConfig()
-{
-    AvatarConfig config = new()
-    {
-        Sliders = 
-        [
-            new()
-            {
-                Name = "ChestSize",
-                DefaultValue = 0.75f,
-                Step = 0.1f
-            },
-            new()
-            {
-                Name = "TailLength",
-                DefaultValue = 0.3f,
-                Step = 0.2f
-            },
-            new()
-            {
-                Name = "EarSize",
-                DefaultValue = 0.5f,
-                Step = 0.05f
-            },
-            new()
-            {
-                Name = "WingSize",
-                DefaultValue = 0.4f,
-                Step = 0.15f
-            },
-            new()
-            {
-                Name = "MuscleMass",
-                DefaultValue = 0.5f,
-                Step = 0.1f
-            },
-            new()
-            {
-                Name = "AvatarHeight",
-                DefaultValue = 1.8f,
-                Step = 0.1f,
-                Min = 0.2f,
-                Max = 5f,
-                Format = ParameterFormat.Meters
-            }
-            ],
-        Toggles = 
-        [
-            new()
-            {
-                Name = "Wings",
-                DefaultValue = false
-            }
-            ],
-        Triggers = new()
-        {
-            {
-                "bigger", [new(AvatarAction.FloatIncrease, "AvatarHeight")]
-            },
-            {
-                "taller", [new(AvatarAction.FloatIncrease, "AvatarHeight")]
-            },
-            {
-                "smaller", [new(AvatarAction.FloatDecrease, "AvatarHeight")]
-            },
-            {
-                "shorter", [new(AvatarAction.FloatDecrease, "AvatarHeight")]
-            },
-            {
-                "stronger", [new(AvatarAction.FloatIncrease, "MuscleMass")]
-            },
-            {
-                "muscular", [new(AvatarAction.FloatIncrease, "MuscleMass")]
-            },
-            {
-                "weaker", [new(AvatarAction.FloatDecrease, "MuscleMass")]
-            },
-            {
-                "skinny", [new(AvatarAction.FloatDecrease, "MuscleMass")]
-            },
-            {
-                "wings", [new(AvatarAction.BoolToggle, "Wings")]
-            },
-            {
-                "fly", [new(AvatarAction.BoolEnable, "Wings")]
-            },
-            {
-                "land", [new(AvatarAction.BoolDisable, "Wings")]
-            },
-            {
-                "normal", [new(AvatarAction.Reset, "AvatarHeight")]
-            },
-            {
-                "medium", [new(AvatarAction.FloatIncrease, "MuscleMass", 0.1f, 0.75f)]
-            },
-            {
-                "huge",
-                [
-                    new(AvatarAction.FloatIncrease, "MuscleMass", 0.2f, 1f),
-                    new(AvatarAction.FloatIncrease, "AvatarHeight", 0.3f)
-                ]
-            },
-        }
-    };
-
-    return config;
 }
 
 AvatarConfig CreateUniversalConfig()
@@ -831,47 +554,7 @@ Dictionary<string, List<TriggerAction>> MergeTriggers(AvatarConfig universalConf
     return mergedTriggers;
 }
 
-List<SliderConfig> MergeSliders(AvatarConfig universalConfig, AvatarConfig avatarConfig)
-{
-    Dictionary<string, SliderConfig> mergedSliders = new(StringComparer.Ordinal);
-
-    if (avatarConfig.InheritUniversal)
-    {
-        foreach (var universalSlider in universalConfig.Sliders)
-        {
-            mergedSliders[universalSlider.Name] = new(universalSlider);
-        }
-    }
-
-    foreach (var avatarSlider in avatarConfig.Sliders)
-    {
-        mergedSliders[avatarSlider.Name] = new(avatarSlider);
-    }
-
-    return mergedSliders.Values.ToList();
-}
-
-List<ToggleConfig> MergeToggles(AvatarConfig universalConfig, AvatarConfig avatarConfig)
-{
-    Dictionary<string, ToggleConfig> mergedToggles = new(StringComparer.Ordinal);
-
-    if (avatarConfig.InheritUniversal)
-    {
-        foreach (var universalToggle in universalConfig.Toggles)
-        {
-            mergedToggles[universalToggle.Name] = new(universalToggle);
-        }
-    }
-
-    foreach (var avatarToggle in avatarConfig.Toggles)
-    {
-        mergedToggles[avatarToggle.Name] = new(avatarToggle);
-    }
-
-    return mergedToggles.Values.ToList();
-}
-
-List<T> MergeParameters<T>(List <T> universalParameters, List<T> avatarParameters, bool inheritUniversal, Func<T, T> copyParameter) where T : IParameterConfig
+List<T> MergeParameters<T>(List<T> universalParameters, List<T> avatarParameters, bool inheritUniversal, Func<T, T> copyParameter) where T : IParameterConfig
 {
     Dictionary<string, T> mergedParameters = new(StringComparer.Ordinal);
 
@@ -902,164 +585,6 @@ AvatarConfig MergeConfigs(AvatarConfig universalConfig, AvatarConfig avatarConfi
     mergedConfig.Triggers = MergeTriggers(universalConfig, avatarConfig);
 
     return mergedConfig;
-}
-
-void TestParameterMerging()
-{
-    AvatarConfig universalConfig = new()
-    {
-        Sliders =
-        [
-            new()
-            {
-                Name = "AvatarHeight",
-                Step = 0.1f,
-                Min = 0.2f,
-                Max = 5f
-            },
-            new()
-            {
-                Name = "TestSlider",
-                Step = 0.05f,
-                Min = 0f,
-                Max = 1f
-            }
-        ],
-    };
-
-    AvatarConfig avatarConfig = new()
-    {
-        InheritUniversal = true,
-
-        Sliders =
-        [
-            new()
-            {
-                Name = "AvatarHeight",
-                Step = 0.25f,
-                Min = 0.5f,
-                Max = 10f
-            },
-            new()
-            {
-                Name = "MuscleMass",
-                Step = 0.1f
-            }
-        ],
-    };
-
-    var merged = MergeParameters(
-    universalConfig.Sliders,
-    avatarConfig.Sliders,
-    avatarConfig.InheritUniversal,
-    slider => slider);
-
-    foreach (var param in merged)
-    {
-        Console.WriteLine($"Name: {param.Name}");
-        Console.WriteLine($"Step: {param.Step}");
-        Console.WriteLine($"Min: {param.Min}");
-        Console.WriteLine($"Max: {param.Max}");
-    }
-
-    var mergedHeight = merged.First(s => s.Name == "AvatarHeight");
-    var originalHeight = avatarConfig.Sliders.First(s => s.Name == "AvatarHeight");
-
-    mergedHeight.Step = 0.99f;
-
-    Console.WriteLine(mergedHeight.Step);
-    Console.WriteLine(originalHeight.Step);
-    Console.WriteLine(ReferenceEquals(mergedHeight, originalHeight));
-}
-
-void DisplayValue<T>(T value)
-{
-    Console.WriteLine($"Value: {value}");
-    Console.WriteLine($"Type: {typeof(T).Name}");
-    Console.WriteLine();
-}
-
-void DisplayNames<T>(List<T> items) where T : IParameterConfig
-{
-    foreach (T item in items)
-    {
-        Console.WriteLine(item.Name);
-    }
-}
-
-int CountItems<T>(List<T> items)
-{
-    return items.Count;
-}
-
-void TestTriggerInheritance()
-{
-    AvatarConfig universalConfig = new()
-    {
-        Triggers = new()
-        {
-            {
-                "bigger", [new(AvatarAction.FloatIncrease, "AvatarHeight")]
-            },
-            {
-                "smaller", [new(AvatarAction.FloatDecrease, "AvatarHeight")]
-            },
-            {
-                "normal", [new(AvatarAction.Reset, "AvatarHeight")]
-            },
-        }
-    };
-
-    AvatarConfig avatarConfig = new()
-    {
-        InheritUniversal = false,
-
-        Triggers = new()
-        {
-            {
-                "bigger", [new(AvatarAction.FloatIncrease, "MuscleMass")]
-            },
-            {
-                "smaller", [new(AvatarAction.FloatDecrease, "MuscleMass")]
-            },
-            {
-                "wings", [new(AvatarAction.BoolToggle, "Wings")]
-            },
-        },
-
-        InheritanceModes = new(StringComparer.OrdinalIgnoreCase)
-        {
-            { "bigger", TriggerInheritance.Extend },
-            { "smaller", TriggerInheritance.Override }
-        }
-    };
-
-    var merged = MergeTriggers(universalConfig, avatarConfig);
-
-    foreach (var keyword in merged)
-    {
-        Console.WriteLine($"{keyword.Key}");
-        foreach (TriggerAction action in keyword.Value)
-        {
-            Console.WriteLine($" - {action.Action} -> {action.Target}");
-        }
-        Console.WriteLine();
-    }
-
-    Console.WriteLine(universalConfig.Triggers["bigger"].Count);
-    Console.WriteLine(avatarConfig.Triggers["bigger"].Count);
-    Console.WriteLine(merged["bigger"].Count);
-
-    Console.WriteLine(ReferenceEquals(
-    universalConfig.Triggers["bigger"],
-    merged["bigger"]));
-
-    Console.WriteLine(ReferenceEquals(
-        universalConfig.Triggers["bigger"][0],
-        merged["bigger"][0]));
-
-    Console.WriteLine($"Total keywords: {merged.Count}");
-    Console.WriteLine($"Total actions: {merged.Sum(keyword => keyword.Value.Count)}");
 }
 
 SliderParameter CreateSliderParameter(SliderConfig config)
@@ -1101,51 +626,6 @@ Dictionary<string, IAvatarParameter> CreateRuntimeParameters(AvatarConfig config
     return runtimeParameters;
 }
 
-/*
-void TestDefaultConfig()
-{
-    int totalActions = 0;
-
-    var config = CreateDefaultConfig();
-    var messages = ValidateAvatarConfig(config);
-    DisplayValidationResults(messages);
-    if (!IsConfigValid(messages)) return;
-
-    Console.WriteLine();
-    Console.WriteLine($"Sliders: {config.Sliders.Count}");
-    Console.WriteLine($"Toggles: {config.Toggles.Count}");
-    Console.WriteLine();
-    foreach (var trigger in config.Triggers)
-    {
-        Console.WriteLine($"{trigger.Key} -> {trigger.Value.Count} actions");
-        totalActions += trigger.Value.Count;
-    }
-    Console.WriteLine();
-    Console.WriteLine($"Keywords: {config.Triggers.Count}");
-    Console.WriteLine($"Multi-Action Keywords: {config.Triggers.Count(trigger => trigger.Value.Count > 1)}");
-    Console.WriteLine($"Total actions: {config.Triggers.Sum(trigger => trigger.Value.Count)}");
-
-    var runtimeParameters = CreateRuntimeParameters(config);
-    foreach (var parameter in runtimeParameters)
-    {
-        Console.WriteLine($"{parameter.Key}: {parameter.Value.GetFormattedValue()}");
-    }
-    Console.WriteLine();
-    Console.WriteLine($"Total runtime parameters: {runtimeParameters.Count}");
-
-    var heightConfig = config.Sliders.First(slider => slider.Name == "AvatarHeight");
-
-    Console.WriteLine($"Name: {heightConfig.Name}");
-    Console.WriteLine($"Default value: {heightConfig.DefaultValue}");
-    Console.WriteLine($"Minimum: {heightConfig.Min}");
-    Console.WriteLine($"Maximum: {heightConfig.Max}");
-    Console.WriteLine($"Step: {heightConfig.Step}");
-    Console.WriteLine($"Format: {heightConfig.Format}");
-}
-*/
-
-// SliderConfig? FindSliderConfig(AvatarConfig config, string name) => config.Sliders.FirstOrDefault(slider => slider.Name == name);
-
 bool ApplyConfig(AvatarConfig config)
 {
     var messages = ValidateAvatarConfig(config);
@@ -1165,95 +645,6 @@ bool ApplyConfig(AvatarConfig config)
 
     return true;
 }
-
-/*
-void TestAvatarConfig()
-{
-    AvatarConfig config = new()
-    {
-        Sliders =
-        [
-            new()
-            {
-                Name = "MuscleMass",
-                DefaultValue = 0.5f,
-                Step = 0.1f,
-            },
-            new()
-            {
-                Name = "AvatarHeight",
-                DefaultValue = 1.8f,
-                Step = 0.1f,
-                Min = 0.2f,
-                Max = 5f,
-                Format = ParameterFormat.Meters
-            }
-        ],
-
-        Toggles =
-        [
-            new()
-            {
-                Name = "Wings",
-                DefaultValue = false
-            },
-            new()
-            {
-                Name = "Shirt",
-                DefaultValue = true
-            }
-        ],
-
-        Triggers = new()
-        {
-            { 
-                "bigger", [new(AvatarAction.FloatIncrease, "AvatarHeight")]
-            },
-            {
-                "stronger", [new(AvatarAction.FloatIncrease, "MuscleMass")]
-            },
-            {
-                "wings", [new(AvatarAction.BoolToggle, "Wings")]
-            },
-            {
-                "broken", [new(AvatarAction.FloatIncrease, "Wings")]
-            },
-            {
-                "confused", [new(AvatarAction.BoolToggle, "MuscleMass")]
-            },
-            {
-                "missing", [new(AvatarAction.FloatDecrease, "TailLength")]
-            },
-            {
-                "empty", [new(AvatarAction.BoolEnable, "")]
-            },
-            {
-                "normal", [new(AvatarAction.Reset, "AvatarHeight")]
-            },
-            {
-                "powerful", 
-                [
-                    new(AvatarAction.FloatIncrease, "AvatarHeight"),
-                    new(AvatarAction.FloatIncrease, "MuscleMass"),
-                    new(AvatarAction.BoolToggle, "Wings")
-                ]
-            }
-        }
-    };
-
-    List<ValidationMessage> messages = ValidateAvatarConfig(config);
-
-    DisplayValidationResults(messages);
-    if (!IsConfigValid(messages))
-    {
-        Console.WriteLine("Configuration rejected.");
-        return;
-    }
-
-    string triggerJson = JsonSerializer.Serialize(config, jsonOptions);
-    Console.WriteLine(triggerJson);
-}
-*/
 
 void DisplayValidationSection(string heading, IReadOnlyList<ValidationMessage> messages)
 {
@@ -1369,12 +760,20 @@ void AwaitTrigger()
                 DisplayAvatarState();
                 break;
 
-            case "save":
-                SaveTriggers();
-                break;
+            case "createprofile":
+            case "createempty":
+                if (string.IsNullOrWhiteSpace(argument))
+                {
+                    Console.WriteLine($"Usage: {command} <profile name>");
+                    break;
+                }
 
-            case "load":
-                LoadTriggers();
+                bool inheritUniversal = command == "createprofile";
+
+                if (CreateProfile(argument, inheritUniversal))
+                {
+                    Console.WriteLine($"Profile {argument} created successfully, use loadprofile {argument} to use it.");
+                }
                 break;
 
             case "loadprofile":
@@ -1394,12 +793,45 @@ void AwaitTrigger()
 
                 if (LoadAndApplyConfig(profile))
                 {
+                    settings.LastProfile = argument;
+                    if (canSaveSettings)
+                    {
+                        SaveJson(settings, settingsPath);
+                    }
+
                     Console.WriteLine("Profile loaded successfully.");
                     DisplayAvatarState();
                 }
                 else
                 {
                     Console.WriteLine("Failed to load profile.");
+                }
+
+                break;
+
+            case "duplicateprofile":
+                if (string.IsNullOrWhiteSpace(argument))
+                {
+                    Console.WriteLine("Usage: duplicateprofile \"source\" \"destination\"");
+                    break;
+                }
+
+                string regex = "^\"([^\"]+)\"\\s+\"([^\"]+)\"$";
+
+                var match = Regex.Match(argument, regex);
+
+                if (!match.Success)
+                {
+                    Console.WriteLine("Usage: duplicateprofile \"source\" \"destination\"");
+                    break;
+                }
+
+                var source = match.Groups[1].Value;
+                var destination = match.Groups[2].Value;
+
+                if (DuplicateProfile(source, destination))
+                {
+                    Console.WriteLine($"Profile {destination} created successfully, use loadprofile {destination} to use it.");
                 }
 
                 break;
@@ -1543,9 +975,11 @@ void ExecuteHelp()
     Console.WriteLine(" status");
     Console.WriteLine(" simulate");
     Console.WriteLine(" reset");
-    Console.WriteLine(" save");
-    Console.WriteLine(" load");
     Console.WriteLine(" list");
+    Console.WriteLine(" loadprofile <profile name>");
+    Console.WriteLine(" createprofile <profile name>");
+    Console.WriteLine(" createempty <profile name>");
+    Console.WriteLine(" duplicateprofile \"source\" \"destination\"");
     Console.WriteLine(" help");
     Console.WriteLine(" exit");
     Console.WriteLine();
@@ -1569,15 +1003,11 @@ void SimulateTriggers()
     }
 }
 
-// TestApplyMergedConfig();
-
 DisplayStartup();
 
-AvatarConfig defaultConfig = CreateDefaultConfig();
-
-if (!ApplyConfig(defaultConfig))
+if (!RestoreLastProfile() && !ApplyUniversalConfig())
 {
-    Console.WriteLine("Failed to initialize default configuration.");
+    Console.WriteLine("Failed to initialize configuration.");
     return;
 }
 
