@@ -1,8 +1,9 @@
-﻿using System;
+﻿using ChatterbOSC.Parameters;
+using System;
 using System.Collections.Generic;
 using System.Text;
 
-namespace ChatterbOSC
+namespace ChatterbOSC.Configuration
 {
     public class ToggleConfig : IParameterConfig
     {

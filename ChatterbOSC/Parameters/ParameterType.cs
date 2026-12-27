@@ -1,4 +1,4 @@
-﻿namespace ChatterbOSC
+﻿namespace ChatterbOSC.Parameters
 {
     public enum ParameterType
     {

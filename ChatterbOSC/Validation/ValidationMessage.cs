@@ -2,7 +2,7 @@
 using System.Collections.Generic;
 using System.Text;
 
-namespace ChatterbOSC
+namespace ChatterbOSC.Validation
 {
     public class ValidationMessage
     {

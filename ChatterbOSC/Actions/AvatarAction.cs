@@ -1,4 +1,4 @@
-﻿namespace ChatterbOSC;
+﻿namespace ChatterbOSC.Actions;
 
 public enum AvatarAction
 {

@@ -1,9 +1,10 @@
-﻿using System;
+﻿using ChatterbOSC.Actions;
+using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Text;
 
-namespace ChatterbOSC
+namespace ChatterbOSC.Configuration
 {
     public class AvatarConfig
     {

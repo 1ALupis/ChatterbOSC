@@ -1,9 +1,10 @@
-﻿using System;
+﻿using ChatterbOSC.Actions;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Text;
 
-namespace ChatterbOSC;
+namespace ChatterbOSC.Parameters;
 
 public class SliderParameter : IAvatarParameter
 {

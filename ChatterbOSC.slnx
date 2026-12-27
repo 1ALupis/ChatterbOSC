@@ -1,4 +1,5 @@
 <Solution>
   <Folder Name="/Solution Items/" />
+  <Project Path="ChatterbOSC.Tests/ChatterbOSC.Tests.csproj" Id="0e0bb59b-e8d4-42dd-b985-f87e773fb32a" />
   <Project Path="ChatterbOSC/ChatterbOSC.csproj" />
 </Solution>

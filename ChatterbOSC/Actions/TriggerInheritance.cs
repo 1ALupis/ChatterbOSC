@@ -2,7 +2,7 @@
 using System.Collections.Generic;
 using System.Text;
 
-namespace ChatterbOSC
+namespace ChatterbOSC.Actions
 {
     public enum TriggerInheritance
     {
