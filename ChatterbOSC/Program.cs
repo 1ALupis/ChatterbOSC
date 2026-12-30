@@ -1,16 +1,22 @@
 ﻿using ChatterbOSC.Actions;
 using ChatterbOSC.Configuration;
+using ChatterbOSC.Listeners;
 using ChatterbOSC.Parameters;
 using ChatterbOSC.Profiles;
 using ChatterbOSC.Runtime;
 using ChatterbOSC.Services;
 using ChatterbOSC.Validation;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Diagnostics.Tracing;
+using System.Linq.Expressions;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 const string name = "ChatterbOSC";
-const string version = "0.4.0";
+const string version = "0.4.1";
 const string author = "1ALupis";
 
 string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -475,6 +481,418 @@ void SimulateTriggers()
     }
 }
 
+// Test Section Here
+void TestSynchronousExecution()
+{
+    Stopwatch stopwatch = new();
+
+    stopwatch.Start();
+
+    Console.WriteLine($"Beans - {stopwatch.Elapsed.TotalSeconds:F3}s");
+
+    Thread.Sleep(3000);
+
+    Console.WriteLine($"Greens - {stopwatch.Elapsed.TotalSeconds:F3}s");
+
+    Thread.Sleep(2000);
+
+    Console.WriteLine($"Potatoes - {stopwatch.Elapsed.TotalSeconds:F3}s");
+    Console.WriteLine($"Tomatoes - {stopwatch.Elapsed.TotalSeconds:F3}s");
+
+    stopwatch.Stop();
+}
+
+async Task TestAsynchronousExecution()
+{
+    Task printing = PrintDelayedMessageAsync("Beans", 3000);
+
+    Console.WriteLine("Greens");
+
+    await printing;
+
+    Console.WriteLine("Potatoes");
+
+}
+
+async Task PrintDelayedMessageAsync(string message, int milliseconds)
+{
+    Console.WriteLine($"Delay has started - {message}");
+    await Task.Delay(milliseconds);
+    Console.WriteLine($"Delay has finished - {message}");
+}
+
+async Task TestSequentialExecutionAsync()
+{
+    Stopwatch stopwatch = new();
+
+    stopwatch.Start();
+
+    await PrintDelayedMessageAsync("Beans", 3000);
+    await PrintDelayedMessageAsync("Greens", 2000);
+    await PrintDelayedMessageAsync("Potatoes", 1000);
+
+    stopwatch.Stop();
+    Console.WriteLine($"{stopwatch.Elapsed.TotalSeconds:F3}s");
+}
+
+async Task TestConcurrentExecutionAsync()
+{
+    Stopwatch stopwatch = new();
+
+    stopwatch.Start();
+
+    Dictionary<string, int> messages = new()
+    {
+        { "Beans", 3000 },
+        { "Green", 2000 },
+        { "Potatoes", 1000 },
+        { "Tomatoes", 4000 },
+    };
+
+    List<Task<string>> tasks = new();
+
+    foreach (var message in messages)
+    {
+        var task = ProcessMessageAsync(message.Key, message.Value);
+        tasks.Add(task);
+    }
+
+    string[] results = await Task.WhenAll(tasks);
+
+    foreach (var result in results) Console.WriteLine(result);
+
+    stopwatch.Stop();
+    Console.WriteLine($"{stopwatch.Elapsed.TotalSeconds:F3}s");
+}
+
+async Task<string> ProcessMessageAsync(string message, int milliseconds)
+{
+    await Task.Delay(milliseconds);
+    return message.ToUpperInvariant();
+}
+
+async Task<string> SimulateProfileLoadAsync(string profileName)
+{
+    await Task.Delay(2000);
+    if (profileName == "Beans" || profileName == "Greens")
+    {
+        throw new IOException($"screw your {profileName}");
+    }
+    else return profileName;
+}
+
+async Task TestExceptionHandlingAsync()
+{
+    /* List<string> profiles = ["Heroid", "Beans", "Greens"];
+    List<Task<string>> tasks = new();
+
+    foreach (var profile in profiles)
+    {
+        var task = SimulateProfileLoadAsync(profile);
+        tasks.Add(task);
+    }
+
+    var combined = Task.WhenAll(tasks);
+
+    try
+    {
+        string[] results = await combined;
+    }
+    catch (IOException)
+    {
+        if(combined.Exception != null)
+        {
+            foreach (var exception in combined.Exception.InnerExceptions)
+            { Console.WriteLine(exception.Message); }
+        }
+    }
+
+    foreach (var task in tasks)
+    {
+        if (task.IsCompletedSuccessfully) Console.WriteLine(task.Result);
+    }
+    Console.WriteLine($"{combined.IsCompleted}, {combined.IsCompletedSuccessfully}, {combined.IsFaulted}");*/
+
+    var test = SimulateProfileLoadAsync("Beans");
+    Console.WriteLine(test.IsFaulted);
+
+    await Task.Delay(3000);
+
+    Console.WriteLine(test.IsFaulted);
+
+    try
+    {
+        await test;
+    }
+    catch (IOException err)
+    {
+        Console.WriteLine(err.Message);
+    }
+}
+
+async Task SimulateListenerAsync(string serviceName, CancellationToken token)
+{
+    try
+    {
+        while (!token.IsCancellationRequested)
+        {
+            Console.WriteLine($"{serviceName} | Listening for OSC messages...");
+            await Task.Delay(60000, token);
+        }
+    }
+    catch (OperationCanceledException)
+    {
+        Console.WriteLine($"{serviceName} | Listener cancellation requested.");
+    }
+    finally
+    {
+        Console.WriteLine($"{serviceName} | Releasing OSC resources...");
+    }
+
+    Console.WriteLine($"{serviceName} | Listener successfully stopped.");
+    
+}
+
+async Task TestCancellationAsync()
+{
+    using CancellationTokenSource source = new();
+
+    CancellationToken token = source.Token;
+
+    Stopwatch stopwatch = new();
+
+    stopwatch.Start();
+
+    source.CancelAfter(3500);
+
+    var mlem = SimulateListenerAsync("mlem", token);
+    var bork = SimulateListenerAsync("bork", token);
+    var awu = SimulateListenerAsync("awu", token);
+
+    var combined = Task.WhenAll(mlem, bork, awu);
+
+    try
+    {
+        await combined;
+
+        Console.WriteLine("awawawawawawawawa");
+    }
+    catch (OperationCanceledException)
+    {
+        Console.WriteLine("Listener stopped.");
+    }
+
+    stopwatch.Stop();
+    Console.WriteLine($"{stopwatch.Elapsed.TotalSeconds:F3}s");
+    Console.WriteLine($"{combined.IsCompletedSuccessfully}, {combined.IsCanceled}");
+}
+
+async Task TestRaceConditionAsync()
+{
+    int counter = 0;
+    using SemaphoreSlim gate = new(10, 10);
+
+    async Task IncrementAsync()
+    {
+        await gate.WaitAsync();
+
+        try
+        {
+            int value = counter;
+            await Task.Delay(100);
+            value++;
+            counter = value;
+        }
+        finally
+        { 
+            gate.Release();
+        }
+    }
+
+    List<Task> list = new();
+
+    Stopwatch stopwatch = new();
+
+    stopwatch.Start();
+
+    for (int i = 0; i < 10; i++)
+    {
+        var increment = IncrementAsync();
+        list.Add(increment);
+    }
+
+    await Task.WhenAll(list);
+
+    stopwatch.Stop();
+
+    Console.WriteLine($"Expected: {list.Count}");
+    Console.WriteLine($"Actual: {counter}");
+    Console.WriteLine($"Lost: {list.Count - counter}");
+    Console.WriteLine($"{stopwatch.Elapsed.TotalSeconds:F3}s");
+}
+
+async Task TestProfileProcessingAsync()
+{
+    using CancellationTokenSource source = new();
+    CancellationToken token = source.Token;
+
+    using SemaphoreSlim semaphore = new(5, 5);
+    int completed = 0;
+    List<Task> list = new();
+
+    async Task ProcessProfileAsync(int profileId)
+    {
+        await semaphore.WaitAsync(token);
+        try
+        {
+            Console.WriteLine($"Processing profile id {profileId}");
+            await Task.Delay(500, token);
+            Interlocked.Increment(ref completed);
+            Console.WriteLine($"Finished processing {profileId}");
+        }
+        finally
+        {
+            semaphore.Release();
+        }
+    }
+
+    Stopwatch stopwatch = new();
+
+    stopwatch.Start();
+
+    source.CancelAfter(1200);
+
+    for (int i = 0; i < 20; i++)
+    {
+        var profile = ProcessProfileAsync(i);
+        list.Add(profile);
+    }
+
+    var whereSuccessful = list.Where(task => task.IsCompletedSuccessfully).ToList();
+    var whereCancelled = list.Where(task => task.IsCanceled).ToList();
+
+    try
+    {
+        await Task.WhenAll(list);
+    }
+    catch (OperationCanceledException)
+    {
+        Console.WriteLine("Canceled");
+    }
+
+    int successful = list.Count(task => task.IsCompletedSuccessfully);
+    int cancelled = list.Count(task => task.IsCanceled);
+    int faulted = list.Count(task => task.IsFaulted);
+    
+    stopwatch.Stop();
+
+    Console.WriteLine($"Processed profiles: {completed}");
+    Console.WriteLine($"Total profiles: {list.Count}");
+    Console.WriteLine($"Successful: {successful}");
+    Console.WriteLine($"Cancelled: {cancelled}");
+    Console.WriteLine($"Faulted: {faulted}");
+    Console.WriteLine($"Semaphore permits: {semaphore.CurrentCount}");
+    Console.WriteLine();
+    Console.WriteLine("-- Successful tasks: --");
+    foreach (var task in whereSuccessful)
+    {
+        Console.WriteLine($"{task.Id} - {task.Status}");
+    }
+    Console.WriteLine();
+    Console.WriteLine("-- Cancelled tasks: --");
+    foreach (var task in whereCancelled)
+    {
+        Console.WriteLine($"{task.Id} - {task.Status}");
+    }
+    Console.WriteLine($"{stopwatch.Elapsed.TotalSeconds:F3}s");
+
+}
+
+Task DisplayKeyword(KeywordReceivedEventArgs e)
+{
+    Console.WriteLine(e.Keyword);
+    return Task.CompletedTask;
+}
+
+Task DisplayUppercaseKeyword(KeywordReceivedEventArgs e)
+{
+    Console.WriteLine(e.Keyword.ToUpperInvariant());
+    return Task.CompletedTask;
+}
+
+async Task TestDelegates()
+{
+    InputSettings settings = new();
+    KeywordListener listener = new(settings);
+    await listener.SimulateKeywordAsync("Beans", "TestDelegates");
+
+    listener.KeywordReceived += DisplayKeyword;
+    listener.KeywordReceived += DisplayUppercaseKeyword;
+
+    await listener.SimulateKeywordAsync("   Greens  ", "TestDelegates");
+
+    listener.KeywordReceived -= DisplayKeyword;
+
+    await listener.SimulateKeywordAsync("Potatoes", "TestDelegates");
+}
+
+void ProcessKeyword(string keyword, Func<string, bool> validator, Action<string> handler)
+{
+    if (string.IsNullOrWhiteSpace(keyword)) return;
+    string cleaned = keyword.Trim();
+
+    if (!validator(cleaned)) return;
+    handler(cleaned);
+}
+
+bool IsKnownKeyword(string keyword)
+{
+    return (keyword == "Beans" || keyword == "Greens" || keyword == "Potatoes");
+}
+
+async Task TestObservers()
+{
+    InputSettings settings = new();
+    KeywordListener listener = new(settings);
+    using KeywordObserver observer1 = new("Observer 1", listener);
+    using KeywordObserver observer2 = new("Observer 2", listener);
+    using KeywordObserver observer3 = new("Observer 3", listener);
+
+    await listener.SimulateKeywordAsync(" Beans ", "Console");
+    await listener.SimulateKeywordAsync("Greens", "Speech Recognition");
+}
+
+async Task PrintBeansAsync()
+{
+    await Task.Delay(3000);
+    Console.WriteLine("Beans");
+}
+
+async Task PrintGreensAsync()
+{
+    await Task.Delay(1000);
+    Console.WriteLine("Greens");
+}
+
+void TestInputSettings()
+{
+    InputSettings settings = new();
+
+    settings.KeywordDetectionChanged += enabled => Console.WriteLine($"Keyword detection: {enabled}");
+    settings.GestureDetectionChanged += enabled => Console.WriteLine($"Gesture detection: {enabled}");
+
+    settings.AvatarKeywordDetection = true;
+    settings.GlobalKeywordDetection = false;
+    settings.AvatarGestureDetection = true;
+    settings.AvatarKeywordDetection = null;
+    settings.GlobalGestureDetection = true;
+    settings.AvatarGestureDetection = null;
+    settings.GlobalKeywordDetection = true;
+}
+
+TestInputSettings();
+
+// Back to regular scheduled programming
 DisplayHeader();
 DisplayStartup();
 
